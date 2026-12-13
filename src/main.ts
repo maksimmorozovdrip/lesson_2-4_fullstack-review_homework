@@ -1,8 +1,10 @@
 import './style.css';
 import logoUrl from './workshop.svg';
 import type { Booking } from '../shared/booking.ts';
-import { SLOT_CAPACITY } from '../shared/slots.ts';
-import { getBookings } from './api.ts';
+import { isBookingInput } from '../shared/booking.ts';
+import { getFreeSeats } from '../shared/availability.ts';
+import { MAX_SEATS_PER_BOOKING, SLOT_CAPACITY } from '../shared/slots.ts';
+import { ApiError, cancelBooking, createBooking, getBookings } from './api.ts';
 import { BookingCard } from './components/booking-card.ts';
 
 function find<T extends Element>(selector: string): T {
@@ -43,9 +45,8 @@ function render(): void {
     card.booking = booking;
     list.append(card);
   }
-  // HW-Б1: покажите свободные места обоих сеансов через shared/availability.ts.
-  freeMorning.textContent = '—';
-  freeEvening.textContent = '—';
+  freeMorning.textContent = String(getFreeSeats(bookings, 'morning'));
+  freeEvening.textContent = String(getFreeSeats(bookings, 'evening'));
 }
 
 function setBusy(value: boolean): void {
@@ -69,16 +70,68 @@ async function loadBookings(): Promise<void> {
   }
 }
 
-// HW-Б4: прочитать форму, отправить POST, обновить список и форму.
 async function submitBooking(): Promise<void> {
-  show('Создание заявки ещё не подключено. Требования — в assignment.md.', true);
+  const data = new FormData(form);
+  const input = {
+    name: data.get('name'),
+    seats: Number(data.get('seats')),
+    slot: data.get('slot'),
+  };
+  if (!isBookingInput(input)) {
+    show(`Укажите имя, целое число участников от 1 до ${MAX_SEATS_PER_BOOKING} и сеанс.`, true);
+    return;
+  }
+  const free = getFreeSeats(bookings, input.slot);
+  if (input.seats > free) {
+    show(`На выбранный сеанс не хватает мест. Свободно: ${free}.`, true);
+    return;
+  }
+
+  setBusy(true);
+  show('Сохраняем заявку…');
+  try {
+    const created = await createBooking(input);
+    bookings.push(created);
+    render();
+    form.reset();
+    show('Заявка создана.');
+  } catch (error) {
+    let message = reason(error);
+    if (error instanceof ApiError && error.status === 409 && error.code === 'NOT_ENOUGH_SEATS') {
+      try {
+        bookings = await getBookings();
+        render();
+      } catch (refreshError) {
+        message += ` Не удалось обновить список. ${reason(refreshError)}`;
+      }
+    }
+    show(message, true);
+  } finally {
+    setBusy(false);
+  }
 }
 
-// HW-Б4: отправить PATCH по событию booking-cancel и обновить карточку.
-async function cancel(_id: string): Promise<void> {
-  show('Отмена ещё не подключена. Требования — в assignment.md.', true);
+async function cancel(id: string): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  show('Отменяем заявку…');
+  try {
+    const cancelled = await cancelBooking(id);
+    bookings = bookings.map((booking) => booking.id === id ? cancelled : booking);
+    render();
+    show('Заявка отменена.');
+  } catch (error) {
+    show(`Не удалось отменить заявку. ${reason(error)}`, true);
+  } finally {
+    setBusy(false);
+  }
 }
 
+list.addEventListener('booking-cancel', (event) => {
+  if (event instanceof CustomEvent && typeof event.detail?.id === 'string') {
+    void cancel(event.detail.id);
+  }
+});
 form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!busy) void submitBooking();

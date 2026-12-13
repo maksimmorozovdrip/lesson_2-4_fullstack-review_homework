@@ -1,5 +1,5 @@
 import type { Booking, BookingInput } from '../shared/booking.ts';
-import { parseBookings } from '../shared/booking.ts';
+import { isBooking, parseBookings } from '../shared/booking.ts';
 
 // Ошибка ответа API: статус и код из тела { error: { code, message } }.
 export class ApiError extends Error {
@@ -39,11 +39,20 @@ export async function getBookings(): Promise<Booking[]> {
   return parseBookings(await request('/api/bookings'));
 }
 
-// HW-Б4: запросы по контракту API из assignment.md.
-export async function createBooking(_input: BookingInput): Promise<Booking> {
-  throw new Error('Создание заявки ещё не подключено.');
+async function sendBooking(path: string, method: 'POST' | 'PATCH', body: BookingInput | { status: 'cancelled' }): Promise<Booking> {
+  const result = await request(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!isBooking(result)) throw new Error('Сервер вернул неверную заявку.');
+  return result;
 }
 
-export async function cancelBooking(_id: string): Promise<Booking> {
-  throw new Error('Отмена заявки ещё не подключена.');
+export function createBooking(input: BookingInput): Promise<Booking> {
+  return sendBooking('/api/bookings', 'POST', input);
+}
+
+export function cancelBooking(id: string): Promise<Booking> {
+  return sendBooking(`/api/bookings/${encodeURIComponent(id)}`, 'PATCH', { status: 'cancelled' });
 }
